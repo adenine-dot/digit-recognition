@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+data/
+.venv/
+*.aux
+*.log
+*.out
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+results/quick/
+models/quick/
+.pytest_cache/
