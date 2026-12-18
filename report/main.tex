@@ -1,0 +1,501 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+
+% ---------- fill these in once, then recompile ----------
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+\newcommand{\membertwo}{Aeena Khan (241848)}
+\newcommand{\memberthree}{Hania Khan (241863)}
+\newcommand{\memberfour}{Danial Ahmed Khan (241881)}
+\newcommand{\repolink}{\url{https://github.com/adenine-dot/digit-recognition}}
+% --------------------------------------------------------
+
+\begin{document}
+
+\title{Handwritten Digit Recognition with Neural Networks:\\
+From-Scratch Backpropagation versus a Deep Learning Library}
+
+\author{\IEEEauthorblockN{Adina Shafqat (241842), \membertwo, \memberthree, \memberfour}
+\IEEEauthorblockA{Group 07, BSCS-V (F-24), Section A, Department of Computer Science\\
+Air University, Islamabad, Pakistan\\
+CS-344L Artificial Intelligence Lab, Fall 2026}}
+
+\maketitle
+
+\begin{abstract}
+We study the recognition of handwritten digits on the MNIST benchmark with three neural networks: a
+multi-layer perceptron (MLP) written from scratch in NumPy, the same architecture written in PyTorch, and a
+small convolutional neural network (CNN). The from-scratch implementation covers the forward pass,
+softmax with cross-entropy, backpropagation and mini-batch gradient descent, and it agrees with numerical
+gradients to a relative error below $3\times10^{-8}$. We compare three learning rates, three activation
+functions and five hidden-layer sizes. The selected scratch MLP reaches 98.00\% test accuracy, the PyTorch
+MLP 98.01\% and the CNN 99.32\%. A shift experiment shows that all models depend on digits being centred:
+moving test images by two pixels lowers the MLP to 59.44\% and the CNN to 83.57\%. We therefore apply
+MNIST-style preprocessing in an interactive draw-a-digit demo. We close with a discussion of misuse,
+bias and privacy in global and Pakistani settings.
+\end{abstract}
+
+\begin{IEEEkeywords}
+digit recognition, MNIST, backpropagation, multi-layer perceptron, convolutional neural network
+\end{IEEEkeywords}
+
+\section{Introduction and Problem Statement}
+Reading handwritten digits is a basic step in cheque processing, postal sorting, examination marking and
+the digitisation of paper forms. A person does it without effort, but writing a fixed set of rules for it is
+very hard, because the same digit varies in slant, thickness, size and style. Neural networks avoid hand
+written rules: they learn the mapping from labelled examples.
+
+The task assigned to Group 07 is to recognise the digits 0--9 from images, first with a neural network
+written from scratch and then with a deep learning library. Formally, given a greyscale image
+$\mathbf{x}\in[0,1]^{28\times28}$, the system must predict a label $y\in\{0,\dots,9\}$.
+
+Our objectives are:
+\begin{enumerate}
+\item implement an MLP with backpropagation and gradient descent using only NumPy;
+\item build the same MLP and a small CNN in PyTorch and compare them;
+\item study the effect of the learning rate, activation function and number of hidden units;
+\item evaluate the models with loss curves, confusion matrices and error analysis;
+\item provide a demo that predicts a drawn or uploaded digit.
+\end{enumerate}
+
+The course requires at least 90\% test accuracy from the scratch network, and at least three learning rates
+and two activation functions in the experiments. We use three of each. Writing the network ourselves
+matters for learning: a library hides the gradient computation, while our version makes every matrix
+shape and every derivative explicit and testable.
+
+\section{Related Work}
+Backpropagation, popularised by Rumelhart \emph{et al.}~\cite{rumelhart1986}, computes the gradient of a
+loss with respect to every weight by applying the chain rule from the output layer backwards. LeCun
+\emph{et al.} applied it to handwritten postal codes~\cite{lecun1989}, and later introduced the MNIST
+benchmark together with the LeNet family of convolutional networks~\cite{lecun1998}. Their LeNet-5 reached
+a test error near 0.95\%, well below the error of small fully connected networks.
+
+Later work improved results in two ways. The first is more data: Simard \emph{et al.}~\cite{simard2003}
+showed that elastic distortions of the training images reduce error sharply. With an MLP of 800 hidden
+units they reported 1.6\% error without distortions and 0.7\% with elastic distortions. The second is more
+computation: Cire\c{s}an \emph{et al.} obtained 0.35\% with a large plain MLP trained on a
+GPU~\cite{ciresan2010}, and 0.23\% with a committee of deep convolutional
+networks~\cite{ciresan2012}. These numbers give context for ours. We use no augmentation and train on a
+CPU, so we do not aim to compete with the best published results.
+
+Several design choices in our code come from the literature. The rectified linear unit (ReLU) avoids the
+saturation of sigmoid units~\cite{nair2010}. Glorot and Bengio~\cite{glorot2010} and He
+\emph{et al.}~\cite{he2015} showed how to scale initial weights so that signals neither vanish nor explode.
+Dropout~\cite{srivastava2014} reduces overfitting, and Adam~\cite{kingma2015} adapts the step size of each
+parameter. Finally, Guo \emph{et al.}~\cite{guo2017} showed that modern networks are often poorly
+calibrated, which matters when a confidence value is shown to a user.
+
+\section{Dataset}
+We use MNIST~\cite{lecun1998}, a public collection of 70{,}000 greyscale digit images of size
+$28\times28$, built from two NIST databases written by US Census Bureau employees and high-school
+students. It has 60{,}000 training and 10{,}000 test images. Each digit was size-normalised into a
+$20\times20$ box and centred in the $28\times28$ image by its centre of mass.
+
+\subsection{Splits}
+We set aside 10{,}000 random training images, with a fixed random seed, as a validation set. This gives
+50{,}000 images for training, 10{,}000 for validation and 10{,}000 for testing. Hyper-parameters are chosen
+by validation accuracy only. Test accuracy is printed for each configuration so it can be reported, but it
+is never used to pick one. Table~\ref{tab:classes} shows the number of test images per class; the classes
+are close to balanced, so accuracy is a reasonable headline metric.
+
+\begin{table}[t]
+\centering\caption{Test images per class.}\label{tab:classes}
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}lcccccccccc@{}}
+\toprule
+Digit & 0 & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8 & 9\\
+\midrule
+Count & 980 & 1135 & 1032 & 1010 & 982 & 892 & 958 & 1028 & 974 & 1009\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Preprocessing}
+Pixel values are divided by 255 to lie in $[0,1]$. Small, similarly scaled inputs keep the weighted sums in
+a sensible range and make one learning rate work for all inputs. For the MLPs each image is flattened to a
+784-dimensional vector, which discards the information about which pixels are neighbours. The CNN keeps
+the $1\times28\times28$ layout. No images are removed and no augmentation is used. We did not use an
+Urdu digit dataset; that optional extension is left as future work.
+
+\section{Methodology}
+\subsection{Multi-layer perceptron}
+Fig.~\ref{fig:arch} shows the two architectures. For a batch of $m$ images
+$\mathbf{A}_0=\mathbf{X}\in\mathbb{R}^{m\times784}$, each layer $l$ computes
+\begin{equation}
+\mathbf{Z}_l=\mathbf{A}_{l-1}\mathbf{W}_l+\mathbf{b}_l,\qquad \mathbf{A}_l=f(\mathbf{Z}_l).
+\end{equation}
+The hidden activation $f$ is one of ReLU, sigmoid or tanh (Table~\ref{tab:act}). The output layer uses
+softmax, which turns ten scores into probabilities:
+\begin{equation}
+p_k=\frac{e^{z_k}}{\sum_{j=0}^{9}e^{z_j}}.
+\end{equation}
+We subtract the largest score in each row before exponentiating. This does not change the result but
+prevents numerical overflow.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[box/.style={draw,rounded corners,align=center,font=\footnotesize,minimum height=7mm,
+minimum width=34mm},>={Stealth},node distance=3.5mm]
+\node[box](a){Input: 784 pixels};
+\node[box,below=of a](b){Dense 128 + $f$};
+\node[box,below=of b](c){Dense 10 + softmax};
+\node[font=\footnotesize\bfseries,above=1mm of a]{MLP};
+\draw[->](a)--(b);\draw[->](b)--(c);
+\node[box,right=7mm of a](d){Input: $1\times28\times28$};
+\node[box,below=of d](e){Conv 16, $3\times3$ + ReLU};
+\node[box,below=of e](f){Max-pool $2\times2$};
+\node[box,below=of f](g){Conv 32, $3\times3$ + ReLU};
+\node[box,below=of g](h){Max-pool $2\times2$};
+\node[box,below=of h](i){Dense 128 + ReLU};
+\node[box,below=of i](j){Dropout 0.3};
+\node[box,below=of j](k){Dense 10 + softmax};
+\node[font=\footnotesize\bfseries,above=1mm of d]{CNN};
+\foreach \x/\y in {d/e,e/f,f/g,g/h,h/i,i/j,j/k}{\draw[->](\x)--(\y);}
+\end{tikzpicture}
+\caption{The MLP (101{,}770 parameters) and the CNN (206{,}922 parameters).}\label{fig:arch}
+\end{figure}
+
+\begin{table}[t]
+\centering\caption{Activation functions and their derivatives.}\label{tab:act}
+\begin{tabular}{@{}lll@{}}
+\toprule Name & $f(z)$ & $f'(z)$\\ \midrule
+ReLU & $\max(0,z)$ & 1 if $z>0$, else 0\\
+Sigmoid & $1/(1+e^{-z})$ & $f(z)\,(1-f(z))$\\
+Tanh & $\tanh z$ & $1-\tanh^2 z$\\ \bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Loss function}
+The training loss is the mean cross-entropy between the one-hot labels $\mathbf{Y}$ and the predicted
+probabilities:
+\begin{equation}
+\mathcal{L}=-\frac1m\sum_{i=1}^{m}\sum_{k=0}^{9} y_{ik}\log p_{ik}.
+\end{equation}
+It is small only when the network gives a high probability to the correct class.
+
+\subsection{Backpropagation}
+For one example, the derivative of the loss with respect to an output score is
+$\partial\mathcal{L}/\partial z_k=p_k-y_k$. In matrix form the output error is therefore
+$\mathbf{dZ}_L=\mathbf{A}_L-\mathbf{Y}$. The gradients and the error of the previous layer are
+\begin{align}
+\mathbf{dW}_l&=\tfrac1m\,\mathbf{A}_{l-1}^{\top}\mathbf{dZ}_l,\\
+\mathbf{db}_l&=\tfrac1m\textstyle\sum_{i=1}^{m} \mathbf{dZ}_{l}^{(i)},\\
+\mathbf{dZ}_{l-1}&=(\mathbf{dZ}_l\mathbf{W}_l^{\top})\odot f'(\mathbf{Z}_{l-1}),
+\end{align}
+where $\odot$ is element-wise multiplication. For the 784--128--10 network,
+$\mathbf{W}_1$ is $784\times128$ and $\mathbf{W}_2$ is $128\times10$, and each gradient has the same shape
+as its weight matrix.
+
+\subsection{Optimisation and initialisation}
+Training uses mini-batch gradient descent with batch size 64 and learning rate $\eta$:
+\begin{equation}
+\mathbf{W}_l\leftarrow\mathbf{W}_l-\eta\,\mathbf{dW}_l,\qquad \mathbf{b}_l\leftarrow\mathbf{b}_l-\eta\,\mathbf{db}_l.
+\end{equation}
+The training set is reshuffled each epoch. In the scratch network, weights are drawn from
+$\mathcal{N}(0,2/n_{in})$ for ReLU~\cite{he2015} and $\mathcal{N}(0,2/(n_{in}+n_{out}))$ for sigmoid and
+tanh~\cite{glorot2010}; biases start at zero. Starting all weights at zero would make every hidden unit
+compute the same value and receive the same update.
+
+\subsection{Gradient checking}
+A small mistake in backpropagation can still let the loss decrease, so it is easy to miss. We compare each
+analytic gradient $g$ with the centred finite difference
+\begin{equation}
+g_{num}=\frac{\mathcal{L}(\theta+\epsilon)-\mathcal{L}(\theta-\epsilon)}{2\epsilon},\qquad\epsilon=10^{-5},
+\end{equation}
+using a small 6--5--4--3 network in double precision. Table~\ref{tab:grad} reports the largest relative
+error $|g-g_{num}|/\max(10^{-8},|g|+|g_{num}|)$. All values are far below our threshold of $10^{-5}$.
+
+\begin{table}[t]
+\centering\caption{Gradient check: maximum relative error.}\label{tab:grad}
+\begin{tabular}{@{}lcc@{}}
+\toprule Activation & No L2 penalty & L2 = 0.01\\ \midrule
+ReLU & $2.86\times10^{-9}$ & $7.74\times10^{-9}$\\
+Sigmoid & $1.86\times10^{-8}$ & $2.23\times10^{-8}$\\
+Tanh & $4.22\times10^{-9}$ & $5.33\times10^{-9}$\\ \bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Convolutional network}
+A convolution slides a small filter over the image and reuses the same weights at every position. This
+suits images, where a stroke means the same thing wherever it appears. Max-pooling keeps the strongest
+response in each $2\times2$ block, halving the width and height and giving some tolerance to small
+movements. After two such stages the $32\times7\times7$ feature maps are flattened into two dense layers.
+The first convolution has only $16\times(3\times3+1)=160$ parameters and the second 4{,}640; most of the
+CNN's parameters are in its first dense layer. Dropout randomly disables 30\% of those units during
+training~\cite{srivastava2014}.
+
+\section{Implementation}
+The project is written in Python and kept in one repository (\repolink). Table~\ref{tab:files} lists the
+main modules. The scratch network in \texttt{mlp\_numpy.py} uses only NumPy~\cite{harris2020} for its
+mathematics. PyTorch~\cite{paszke2019} is used for the library models and to download MNIST,
+scikit-learn~\cite{pedregosa2011} only for a quick smoke test, Matplotlib~\cite{hunter2007} for plots and
+Gradio~\cite{abid2019} for the demo.
+
+\begin{table}[t]
+\centering\caption{Main modules of the repository.}\label{tab:files}
+\begin{tabular}{@{}ll@{}}
+\toprule File & Purpose\\ \midrule
+\texttt{src/data.py} & Loading, scaling and splitting\\
+\texttt{src/mlp\_numpy.py} & From-scratch MLP\\
+\texttt{src/gradcheck.py} & Numerical gradient check\\
+\texttt{src/train\_scratch.py} & Final scratch model and plots\\
+\texttt{src/experiments.py} & Hyper-parameter studies\\
+\texttt{src/torch\_models.py} & PyTorch MLP and CNN\\
+\texttt{src/compare.py} & Model comparison table\\
+\texttt{src/visualize.py} & Weights and mistakes\\
+\texttt{src/robustness.py} & Shift and demo-input tests\\
+\texttt{src/preprocess.py} & Drawing to MNIST format\\
+\texttt{app/demo\_gradio.py} & Draw or upload demo\\
+\texttt{tests/test\_core.py} & Unit tests\\ \bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training loop}
+One epoch of the scratch network proceeds as follows:
+\begin{enumerate}
+\item shuffle the indices of the training images;
+\item take the next 64 images and run the forward pass, keeping every $\mathbf{Z}_l$ and $\mathbf{A}_l$;
+\item compute the loss and count correct predictions;
+\item run the backward pass to obtain all $\mathbf{dW}_l$ and $\mathbf{db}_l$;
+\item update the parameters, and repeat from step 2 until all images are used;
+\item measure loss and accuracy on the validation set.
+\end{enumerate}
+Training stops early only if the loss becomes non-finite. Trained weights are saved to a NumPy archive so
+the demo can load them without retraining.
+
+\subsection{Demo preprocessing}
+A drawing or photo looks very different from an MNIST image: it is larger, usually dark on light, and not
+centred. The function \texttt{to\_mnist} converts it in six steps: convert to greyscale; invert if the
+border is light; stretch the contrast; crop to the ink; scale the longer side to 20 pixels; and paste into a
+$28\times28$ canvas, shifting it so that its centre of mass is in the middle. The shift is limited so that no
+ink wraps around to the opposite edge. A nearly blank image is rejected instead of being classified.
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.9\columnwidth]{figures/demo.png}
+\caption{The demo recognising a drawn 7.}\label{fig:demo}
+\end{figure}
+
+\subsection{Testing and reproducibility}
+Six unit tests check that softmax rows sum to one, that analytic and numerical gradients agree, that a small
+network learns and survives saving and loading, that the confusion matrix is correct, and that
+preprocessing handles polarity, position and blank input. Random seeds are fixed. The script
+\texttt{run\_all.sh} (or \texttt{run\_all.bat} on Windows) reproduces the pipeline in order.
+
+\section{Experiments and Results}
+\subsection{Setup}
+All runs used a two-core Intel Xeon CPU at 2.30\,GHz without a GPU. Each configuration was run once with
+seed 0. Training times depend on the machine and are meaningful only relative to each other.
+
+\subsection{Learning rate and activation function}
+Table~\ref{tab:lr} and Fig.~\ref{fig:lr} show nine configurations of the 784--128--10 network trained for 15
+epochs. The learning rate has the largest effect. At $\eta=0.01$ every network is still improving when
+training ends, so it is simply too slow for this budget. Sigmoid suffers most, with 89.59\% validation
+accuracy. Its derivative is at most 0.25, which shrinks the error signal passed to the first layer, and its
+outputs are not centred on zero. ReLU and tanh have larger gradients and learn faster.
+
+At $\eta=0.5$ all three activations give their best accuracy, but the ReLU and tanh curves show sharp
+spikes: a large step occasionally overshoots and the loss jumps before recovering. The rate $\eta=0.1$ is
+smoother and only about 0.4 percentage points behind for ReLU. By the rule fixed in advance (highest final
+validation accuracy) we selected ReLU with $\eta=0.5$, and we note that this choice is less stable than the
+runner-up settings.
+
+\begin{table}[t]
+\centering\caption{Learning rate and activation (scratch MLP, 15 epochs).}\label{tab:lr}
+\resizebox{\columnwidth}{!}{\input{figures/lr_activation.tex}}
+\end{table}
+\begin{figure*}[t]\centering
+\includegraphics[width=0.92\textwidth]{figures/lr_activation_val_loss.png}
+\caption{Validation loss (log scale) for three learning rates and three activation functions. The
+horizontal axis counts epochs from zero.}\label{fig:lr}
+\end{figure*}
+
+\subsection{Number of hidden units}
+Using ReLU and $\eta=0.5$, we varied the hidden layer from 16 to 256 units (Table~\ref{tab:hid},
+Fig.~\ref{fig:hid}). Validation accuracy rises from 93.80\% to 97.86\% between 16 and 128 units. Doubling
+again to 256 adds only 0.01 points on validation while nearly doubling training time, from 12 to 21
+seconds. The parameter counts are 12{,}730, 25{,}450, 50{,}890, 101{,}770 and 203{,}530. We kept 128 units
+for the final model as a balance of accuracy and cost.
+
+\begin{table}[t]
+\centering\caption{Effect of hidden units (ReLU, $\eta=0.5$).}\label{tab:hid}
+\resizebox{\columnwidth}{!}{\input{figures/hidden_units.tex}}
+\end{table}
+\begin{figure}[t]\centering
+\includegraphics[width=0.9\columnwidth]{figures/hidden_units.png}
+\caption{Accuracy against number of hidden units.}\label{fig:hid}
+\end{figure}
+
+\subsection{Training curves of the final scratch MLP}
+The final model was trained for 30 epochs (Fig.~\ref{fig:curves}). Training accuracy reaches 100\%, while
+validation accuracy settles near 97.95\%. Validation loss is lowest at epoch 14 (0.0875) and then drifts up
+to 0.0966, a sign of mild overfitting: the network becomes more confident without becoming more accurate.
+The spike around epoch 11, where validation accuracy falls to about 89\%, is the instability of the large
+learning rate discussed above. Early stopping or a decaying learning rate would be natural remedies.
+
+\begin{figure*}[t]\centering
+\includegraphics[width=0.86\textwidth]{figures/curves.png}
+\caption{Loss and accuracy of the final scratch MLP over 30 epochs.}\label{fig:curves}
+\end{figure*}
+
+\subsection{Comparison of the three models}
+Table~\ref{tab:cmp} compares the final models. The PyTorch MLP has the same layers, activation, batch size
+and SGD learning rate as ours. Its test accuracy differs by one image in 10{,}000, which is strong evidence
+that the scratch implementation is correct. The two are not identical because PyTorch uses a different
+default initialisation and shuffling order. With 10{,}000 test images, the 95\% sampling uncertainty near
+98\% accuracy is about $\pm0.27$ points, so differences of this size are noise. PyTorch is faster because its
+linear algebra is more optimised.
+
+\begin{table}[t]
+\centering\caption{Final models (30 epochs).}\label{tab:cmp}
+\resizebox{\columnwidth}{!}{\input{figures/comparison.tex}}
+\end{table}
+
+The CNN reduces the test errors from 200 to 68, about two thirds fewer, at roughly eight times the training
+time of the scratch MLP. It keeps the spatial layout, shares filters across positions and pools nearby
+responses. One caveat limits the comparison: the CNN was trained with Adam ($10^{-3}$)~\cite{kingma2015}
+and dropout, while the MLPs used plain SGD without it. The gain therefore comes from the whole training
+recipe, not from convolution alone. Fig.~\ref{fig:cnn} shows that the CNN also overfits slightly after about
+ten epochs.
+
+\begin{figure*}[t]\centering
+\includegraphics[width=0.86\textwidth]{figures/cnn_curves.png}
+\caption{Loss and accuracy of the CNN over 30 epochs.}\label{fig:cnn}
+\end{figure*}
+
+\subsection{Error analysis}
+Fig.~\ref{fig:cm} is the confusion matrix of the scratch MLP and Table~\ref{tab:pc} gives per-class scores.
+The most frequent mistakes are $2\rightarrow8$, $5\rightarrow3$ and $7\rightarrow2$ (nine images each),
+then $9\rightarrow4$ (eight) and $3\rightarrow2$ (seven). These pairs share strokes: a looped 2 can
+resemble an 8, and a 5 with a short top bar looks like a 3. Digit 8 has the lowest F1-score (0.973) and
+digit 0 the highest (0.990). Precision is the share of predictions of a class that are right, recall is the
+share of true members that are found, and F1 is their harmonic mean. The CNN's most frequent mistakes are
+$4\rightarrow9$ and $9\rightarrow4$ (six each) and $3\rightarrow5$ (five).
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.9\columnwidth]{figures/confusion_matrix.png}
+\caption{Confusion matrix of the scratch MLP on the test set.}\label{fig:cm}
+\end{figure}
+\begin{table}[t]
+\centering\caption{Per-class results of the scratch MLP.}\label{tab:pc}
+\begin{tabular}{@{}cccc@{}}
+\toprule Digit & Precision & Recall & F1\\ \midrule
+0 & 0.989 & 0.991 & 0.990\\ 1 & 0.990 & 0.989 & 0.989\\ 2 & 0.970 & 0.978 & 0.974\\
+3 & 0.974 & 0.974 & 0.974\\ 4 & 0.979 & 0.980 & 0.979\\ 5 & 0.988 & 0.978 & 0.983\\
+6 & 0.984 & 0.980 & 0.982\\ 7 & 0.976 & 0.980 & 0.978\\ 8 & 0.969 & 0.977 & 0.973\\
+9 & 0.981 & 0.973 & 0.977\\ \bottomrule
+\end{tabular}
+\end{table}
+
+Fig.~\ref{fig:wrong} shows the first 25 test images that the scratch MLP gets wrong. Many are faint,
+broken or unusually shaped, and some are hard even for a person. Fig.~\ref{fig:weights} shows the incoming
+weights of 64 hidden units. Several contain stroke-like or ring-like regions of positive and negative
+weight, so the units respond to parts of digits, while others look like noise.
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.88\columnwidth]{figures/misclassified.png}
+\caption{Misclassified test images with true and predicted labels.}\label{fig:wrong}
+\end{figure}
+\begin{figure}[t]\centering
+\includegraphics[width=0.88\columnwidth]{figures/weights.png}
+\caption{First-layer weights of the scratch MLP (red positive, blue negative).}\label{fig:weights}
+\end{figure}
+
+\subsection{Robustness to position}
+We moved every test image right and down by 0 to 4 pixels and measured accuracy again, without retraining
+(Table~\ref{tab:shift}, Fig.~\ref{fig:shift}). The MLP loses more than 38 points at a shift of only two
+pixels, because a shifted stroke lands on different input weights. The CNN holds up better, as
+convolution and pooling predict, but it also fails at larger shifts: its dense layers still depend on
+position. This explains why centring is essential in the demo, and suggests training on randomly shifted
+images as an improvement.
+
+\begin{table}[t]
+\centering\caption{Test accuracy on shifted digits.}\label{tab:shift}
+\input{figures/robustness.tex}
+\end{table}
+\begin{figure}[t]\centering
+\includegraphics[width=0.9\columnwidth]{figures/robustness.png}
+\caption{Accuracy falls quickly when digits are not centred.}\label{fig:shift}
+\end{figure}
+
+\subsection{Demo}
+The Gradio application (Fig.~\ref{fig:demo}) accepts a drawing or an uploaded image, lets the user choose
+the scratch MLP or the CNN, and displays the processed $28\times28$ input with the ten probabilities. To
+check the preprocessing, we rendered the first 1{,}000 test digits as black ink on white and passed them
+through \texttt{to\_mnist}. Accuracy was 95.7\% for the scratch MLP and 98.0\% for the CNN. This is below
+the full test-set figures, so cropping and resampling an already normalised image costs some accuracy. The
+test uses a different number of images and does not measure performance on new writers or camera photos,
+which we would expect to be harder.
+
+
+
+\section{Ethical Considerations}
+\subsection{Misuse and safety}
+Digit recognition is one component of automated cheque and form processing. A wrong digit in an amount or an
+account field can cause real financial loss, and the same technology could be used to process forged
+documents at scale. In Pakistan, where cheques and handwritten forms remain part of banking, utility and
+government work, a recogniser must not be the only check on a transaction. Amounts should be confirmed
+against the amount written in words or by a human, and low-confidence cases should be referred to a
+person. Globally, the same concern applies to automated reading of examination sheets, medical forms and
+election documents, where errors affect people who may never know a machine was involved. Our system is an
+educational demo and is not suitable for any of these uses.
+
+\subsection{Bias and fairness}
+MNIST was written by a narrow group of people in the United States. Writing habits differ with country,
+age, education, disability and writing tool, for instance whether a 7 has a crossbar or a 1 has a base.
+Urdu documents often use Eastern Arabic-Indic digits, whose shapes differ from the Latin digits in MNIST;
+our models were not trained to read them and will give a confident but meaningless answer. High accuracy
+on this benchmark therefore says little about fairness for Pakistani users. A real system should be tested
+on locally collected samples from varied writers, with results reported per group.
+
+\subsection{Privacy}
+MNIST contains no personal data. Our code does not deliberately save uploaded images, but the Gradio
+library may keep temporary copies on the computer running it, so real documents should not be uploaded.
+Handwriting and the numbers on forms can identify people. As of 2026, Pakistan has no enacted
+comprehensive personal data protection law; a Personal Data Protection Bill remains in
+draft~\cite{chambers2026}. Developers should still obtain consent, collect only what is needed, secure
+stored images and delete them when no longer required, principles found in regimes such as the European
+Union's GDPR~\cite{gdpr}.
+
+\subsection{Over-trust}
+A softmax output always sums to one over the ten digits, so a scribble or a letter is also assigned a
+digit, sometimes with high probability. The shown confidence is not a calibrated probability of being
+correct~\cite{guo2017}. Interfaces should say this and offer an ``unsure'' outcome.
+
+\section{Conclusion and Future Work}
+We implemented a neural network from scratch, verified its gradients numerically and reached 98.00\% test
+accuracy on MNIST, matching an equivalent PyTorch model. A small CNN reached 99.32\%. Learning rate was the
+most influential setting, sigmoid was the slowest activation, and 128 hidden units gave most of the
+available accuracy. The shift experiment showed a limit that the headline accuracy hides.
+
+Future work includes momentum or Adam and a learning-rate schedule in the scratch code; L2 regularisation,
+dropout and early stopping; augmentation with shifts, rotations and elastic distortions~\cite{simard2003};
+repeated runs with several seeds; training the CNN and MLP with the same optimiser; an Urdu handwritten
+digit dataset; and rejecting uncertain or non-digit inputs.
+
+\section*{Declaration of Generative-AI Use}
+An AI assistant (Claude, by Anthropic) generated the project code, ran the experiments reported here and
+drafted this report. The group members are responsible for reviewing and re-running the work and for being
+able to explain all of it.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\section*{Member Contributions}
+\begin{center}
+\begin{tabular}{@{}p{0.34\columnwidth}p{0.58\columnwidth}@{}}
+\toprule Member & Responsibility \\ \midrule
+Adina Shafqat (241842) & Scratch MLP, backpropagation, gradient check, unit tests\\
+\membertwo & Hyper-parameter experiments, weight and error visualisations\\
+\memberthree & PyTorch MLP, CNN and model comparison\\
+\memberfour & Demo, preprocessing, robustness test, ethics, report\\ \bottomrule
+\end{tabular}
+\end{center}
+
+\end{document}
