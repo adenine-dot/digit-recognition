@@ -1,0 +1,6 @@
+{
+  "best_activation": "relu",
+  "best_lr": 0.5,
+  "best_val_acc": 0.9786,
+  "best_test_acc": 0.9798
+}
