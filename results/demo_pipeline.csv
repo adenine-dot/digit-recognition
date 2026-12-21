@@ -1,0 +1,3 @@
+Model,Images,Accuracy
+Scratch MLP (NumPy),1000,0.957
+CNN (PyTorch),1000,0.98
